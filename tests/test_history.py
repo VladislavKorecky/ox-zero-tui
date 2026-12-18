@@ -1,4 +1,4 @@
-"""History tests. Expected behaviour comes from docs/design/tui.md#history."""
+"""History tests. Expected behaviour comes from docs/design.md#history."""
 
 from ox_zero_tui.history import History
 

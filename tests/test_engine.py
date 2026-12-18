@@ -1,56 +1,20 @@
-"""Engine client tests, run against the real `ox-zero` command.
+"""Engine client tests. Expected values come from ox-zero's CLI protocol (docs/design/cli.md
+in ox-zero): its errors, `analyse` reports and `--version`.
 
-Expected values come from docs/design/cli.md#status and #errors.
+Tests taking `engine_command` are contract tests: they run against the mock engine and, with
+`-m integration`, against a real build.
 """
 
 import asyncio
 import contextlib
 import os
+import shlex
 import time
-from importlib import metadata
 
 import pytest
+from conftest import MOCK_ENGINE
 
-from ox_zero_tui.engine import EngineClient, EngineError, Report, Status
-
-ENGINE = EngineClient(["ox-zero"])
-
-
-def test_status_of_the_empty_board() -> None:
-    status = asyncio.run(ENGINE.status(()))
-    assert status.result == "ongoing"
-    assert status.to_move == "x"
-    assert len(status.legal) == 144
-    assert (0, 0) in status.legal and (11, 11) in status.legal
-
-
-def test_status_after_moves() -> None:
-    status = asyncio.run(ENGINE.status(((5, 5), (5, 6))))
-    assert status.to_move == "x"
-    assert (5, 5) not in status.legal
-    assert len(status.legal) == 142
-
-
-def test_status_of_a_won_game() -> None:
-    # X, O beside it, X beyond the O: `X O X` in row 5.
-    status = asyncio.run(ENGINE.status(((5, 5), (5, 6), (5, 7))))
-    assert status == Status(result="x_wins", to_move=None, legal=frozenset())
-
-
-def test_engine_errors_carry_their_code() -> None:
-    with pytest.raises(EngineError) as error:
-        asyncio.run(ENGINE.status(((5, 5), (5, 5))))
-    assert error.value.code == "illegal_move"
-
-
-def test_a_missing_engine_command_is_an_engine_error() -> None:
-    with pytest.raises(EngineError):
-        asyncio.run(EngineClient(["ox-zero-does-not-exist"]).status(()))
-
-
-def test_output_that_is_not_an_answer_is_an_engine_error() -> None:
-    with pytest.raises(EngineError):
-        asyncio.run(EngineClient(["echo", "hello"]).status(()))
+from ox_zero_tui.engine import EngineClient, EngineError, Report
 
 
 def answering(line: str) -> EngineClient:
@@ -58,29 +22,33 @@ def answering(line: str) -> EngineClient:
     return EngineClient(["sh", "-c", f"printf '%s\\n' '{line}'", "fake-engine"])
 
 
+def test_a_missing_engine_command_is_an_engine_error() -> None:
+    with pytest.raises(EngineError):
+        asyncio.run(collect(EngineClient(["ox-zero-does-not-exist"]), (), 1))
+
+
+def test_output_that_is_not_an_answer_is_an_engine_error() -> None:
+    with pytest.raises(EngineError):
+        asyncio.run(collect(EngineClient(["echo", "hello"]), (), 1))
+
+
 @pytest.mark.parametrize(
     "line",
     [
-        '{"final": true, "status": "ongoing"}',  # fields missing
-        '{"final": true, "status": "ongoing", "to_move": "x", "legal": 5}',  # wrong type
         '{"final": true, "error": "oops"}',  # error that isn't an object
         '{"final": true, "error": {}}',  # error without code and message
-        '{"final": true, "status": "ongoing", "to_move": 1, "legal": []}',
-        '{"final": true, "status": "ongoing", "legal": []}',  # to_move missing
-        '{"final": true, "status": "ongoing", "to_move": "x", "legal": [[5.9, 5]]}',
-        '{"final": true, "status": "ongoing", "to_move": "x", "legal": [[5, 5, 5]]}',
-        '{"final": true, "status": "ongoing", "to_move": "x", "legal": {"12": 1}}',
     ],
 )
-def test_an_answer_of_the_wrong_shape_is_an_engine_error(line: str) -> None:
-    with pytest.raises(EngineError):
-        asyncio.run(answering(line).status(()))
+def test_an_error_of_the_wrong_shape_is_an_engine_error(line: str) -> None:
+    with pytest.raises(EngineError) as error:
+        asyncio.run(collect(answering(line), (), 1))
+    assert error.value.code == "bad_answer"
 
 
 def test_no_answer_reports_the_exit_code() -> None:
     engine = EngineClient(["sh", "-c", "echo crashed; echo ' ' >&2; exit 7", "fake-engine"])
     with pytest.raises(EngineError) as error:
-        asyncio.run(engine.status(()))
+        asyncio.run(collect(engine, (), 1))
     assert "crashed" in error.value.message
     assert "7" in error.value.message
 
@@ -108,8 +76,8 @@ async def collect(engine: EngineClient, moves, count: int) -> list[Report]:
     return reports
 
 
-def test_analyse_streams_progress_reports() -> None:
-    reports = asyncio.run(collect(ENGINE, ((5, 5),), 2))
+def test_analyse_streams_progress_reports(engine_command) -> None:
+    reports = asyncio.run(collect(EngineClient(engine_command), ((5, 5),), 2))
     assert len(reports) == 2
     report = reports[-1]
     assert report.final is False
@@ -123,8 +91,8 @@ def test_analyse_streams_progress_reports() -> None:
     assert sum(stat.prob for stat in report.moves) == pytest.approx(1)
 
 
-def test_analyse_of_a_finished_game_is_one_final_answer() -> None:
-    reports = asyncio.run(collect(ENGINE, ((5, 5), (5, 6), (5, 7)), 2))
+def test_analyse_of_a_finished_game_is_one_final_answer(engine_command) -> None:
+    reports = asyncio.run(collect(EngineClient(engine_command), ((5, 5), (5, 6), (5, 7)), 2))
     assert reports == [
         Report(
             final=True,
@@ -139,9 +107,9 @@ def test_analyse_of_a_finished_game_is_one_final_answer() -> None:
     ]
 
 
-def test_analyse_errors_are_raised() -> None:
+def test_analyse_errors_are_raised(engine_command) -> None:
     with pytest.raises(EngineError) as error:
-        asyncio.run(collect(ENGINE, ((5, 5), (5, 5)), 1))
+        asyncio.run(collect(EngineClient(engine_command), ((5, 5), (5, 5)), 1))
     assert error.value.code == "illegal_move"
 
 
@@ -163,7 +131,8 @@ def test_analyse_rejects_reports_of_the_wrong_shape(line: str) -> None:
 def test_cancelling_an_analysis_ends_the_whole_engine_process_group(tmp_path) -> None:
     # A wrapper that keeps running while the real engine is its child, as `uvx` does.
     pid_file = tmp_path / "pid"
-    wrapper = ["sh", "-c", f'ox-zero "$@" & echo $! > {pid_file}; wait', "wrapper"]
+    engine = shlex.join(MOCK_ENGINE)
+    wrapper = ["sh", "-c", f'{engine} "$@" & echo $! > {pid_file}; wait', "wrapper"]
     asyncio.run(collect(EngineClient(wrapper), (), 1))
     pid = int(pid_file.read_text())
     deadline = time.monotonic() + 5
@@ -190,7 +159,11 @@ def test_an_output_line_over_the_limit_is_an_engine_error() -> None:
 
 
 def test_version_is_what_the_engine_prints() -> None:
-    assert asyncio.run(ENGINE.version()) == f"ox-zero {metadata.version('ox-zero')}"
+    assert asyncio.run(EngineClient(MOCK_ENGINE).version()) == "ox-zero mock"
+
+
+def test_a_build_names_itself(engine_command) -> None:
+    assert asyncio.run(EngineClient(engine_command).version()).startswith("ox-zero ")
 
 
 def test_only_the_last_line_is_the_version() -> None:

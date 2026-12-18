@@ -1,11 +1,13 @@
-"""App tests driven through Textual's Pilot against the real `ox-zero` command.
+"""App tests driven through Textual's Pilot against the mock engine.
 
-Expected behaviour comes from docs/design/tui.md.
+Expected behaviour comes from docs/design.md.
 """
 
 import asyncio
+import shlex
 import time
-from importlib import metadata
+
+from conftest import MOCK_ENGINE
 
 from ox_zero_tui.app import OxZeroApp
 from ox_zero_tui.board import Board
@@ -17,7 +19,7 @@ def run(test, engine: list[str] | None = None) -> None:
     """Run an async test body against a fresh app."""
 
     async def body() -> None:
-        app = OxZeroApp(engine or ["ox-zero"])
+        app = OxZeroApp(engine or MOCK_ENGINE)
         async with app.run_test(size=(100, 30)) as pilot:
             await settle(app, pilot)
             await test(app, pilot)
@@ -26,12 +28,10 @@ def run(test, engine: list[str] | None = None) -> None:
 
 
 async def settle(app, pilot) -> None:
-    """Wait until the engine has answered `status` and the screen has redrawn.
+    """Wait until the screen has redrawn.
 
     The analysis runs until it is replaced, so it isn't waited for.
     """
-    # Not wait_for_complete, which waits for every worker when given none.
-    await asyncio.gather(*(w.wait() for w in app.workers if w.group == "status"))
     await pilot.pause()
 
 
@@ -142,11 +142,12 @@ def test_new_game_clears_the_board() -> None:
     run(test)
 
 
-def test_an_engine_failure_is_shown_and_blocks_moves() -> None:
+def test_without_an_engine_the_board_still_plays_by_the_rules() -> None:
     async def test(app, pilot) -> None:
-        assert status_text(app).startswith("Engine error")
-        await click(app, pilot, (5, 5))
-        assert app.history.moves == ()
+        await until(pilot, lambda: "Engine error" in panel_text(app))
+        for cell in [(5, 5), (5, 6), (5, 7)]:
+            await click(app, pilot, cell)
+        assert status_text(app) == "X wins"
 
     run(test, engine=["ox-zero-does-not-exist"])
 
@@ -162,38 +163,6 @@ def test_clicking_a_move_in_the_list_jumps_there() -> None:
         assert app.history.moves == ((5, 5), (5, 6), (6, 6))
 
     run(test)
-
-
-def test_stepping_past_either_end_asks_the_engine_nothing(tmp_path) -> None:
-    log = tmp_path / "requests"
-    engine = ["sh", "-c", f'echo "$1" >> {log}; exec ox-zero "$@"', "counting-engine"]
-
-    async def test(app, pilot) -> None:
-        await press(app, pilot, "left")
-        assert log.read_text().count("status") == 1
-        await click(app, pilot, (5, 5))
-        await press(app, pilot, "right")
-        assert log.read_text().count("status") == 2
-        assert status_text(app) == "O to move"
-
-    run(test, engine=engine)
-
-
-UNKNOWN_RESULT = '{"final": true, "status": "resigned", "to_move": null, "legal": []}'
-
-
-def test_an_unknown_result_is_shown_as_the_engine_wrote_it() -> None:
-    async def test(app, pilot) -> None:
-        assert status_text(app) == "Result: resigned"
-
-    run(test, engine=["sh", "-c", f"printf '%s\\n' '{UNKNOWN_RESULT}'", "fake-engine"])
-
-
-def test_engine_output_is_shown_as_plain_text() -> None:
-    async def test(app, pilot) -> None:
-        assert "[/bold]" in status_text(app)
-
-    run(test, engine=["sh", "-c", "echo 'boom [/bold]' >&2; exit 1", "fake-engine"])
 
 
 async def hover(app, pilot, cell: tuple[int, int]) -> None:
@@ -327,11 +296,7 @@ def test_hiding_the_analysis_keeps_the_engine_running() -> None:
 
 
 def test_an_analysis_failure_is_shown_in_the_panel() -> None:
-    # Answers `status`, fails `analyse`.
-    script = (
-        "if [ \"$1\" = analyse ]; then echo 'analysis [/b] broke' >&2; exit 1; fi; "
-        'exec ox-zero "$@"'
-    )
+    script = "echo 'analysis [/b] broke' >&2; exit 1"
 
     async def test(app, pilot) -> None:
         await until(pilot, lambda: "Engine error" in panel_text(app))
@@ -346,10 +311,7 @@ def test_a_failed_analysis_leaves_no_stale_report() -> None:
         '{"final": false, "status": "ongoing", "eval": 0.5, "best": [5, 5], "line": [[5, 5]], '
         '"sims": 10, "time": 100, "moves": [{"move": [5, 5], "prob": 1.0, "visits": 10}]}'
     )
-    script = (
-        f"if [ \"$1\" = analyse ]; then printf '%s\\n' '{progress}'; sleep 0.3; exit 1; fi; "
-        'exec ox-zero "$@"'
-    )
+    script = f"printf '%s\\n' '{progress}'; sleep 0.3; exit 1"
 
     async def test(app, pilot) -> None:
         await until(pilot, lambda: "Engine error" in panel_text(app))
@@ -363,8 +325,7 @@ def test_a_failed_analysis_leaves_no_stale_report() -> None:
 
 def test_an_unchanged_position_keeps_its_analysis_running(tmp_path) -> None:
     log = tmp_path / "requests"
-    # `status` fails, so the shown position never gets a status.
-    script = f'echo "$1" >> {log}; [ "$1" = status ] && exit 1; exec ox-zero "$@"'
+    script = f'echo "$1" >> {log}; exec {shlex.join(MOCK_ENGINE)} "$@"'
 
     async def test(app, pilot) -> None:
         await report(app, pilot)
@@ -377,15 +338,16 @@ def test_an_unchanged_position_keeps_its_analysis_running(tmp_path) -> None:
 
 def test_a_new_game_retries_a_failed_start(tmp_path) -> None:
     flag = tmp_path / "failed-once"
-    # `status` fails the first time only.
+    # `analyse` fails the first time only.
     script = (
-        f'if [ "$1" = status ] && [ ! -e {flag} ]; then touch {flag}; exit 1; fi; exec ox-zero "$@"'
+        f'if [ "$1" = analyse ] && [ ! -e {flag} ]; then touch {flag}; exit 1; fi; '
+        f'exec {shlex.join(MOCK_ENGINE)} "$@"'
     )
 
     async def test(app, pilot) -> None:
-        assert status_text(app).startswith("Engine error")
+        await until(pilot, lambda: "Engine error" in panel_text(app))
         await press(app, pilot, "n")
-        assert status_text(app) == "X to move"
+        await report(app, pilot)
 
     run(test, engine=["sh", "-c", script, "flaky-engine"])
 
@@ -397,14 +359,14 @@ def test_the_header_names_the_engine_build() -> None:
     async def test(app, pilot) -> None:
         assert app.title == "ox-zero-tui"
         await until(pilot, lambda: app.sub_title != "…")
-        assert app.sub_title == f"ox-zero {metadata.version('ox-zero')}"
+        assert app.sub_title == "ox-zero mock"
 
     run(test)
 
 
 def test_a_build_without_a_version_is_named_unknown() -> None:
     # Answers everything but `--version`, like builds before 0.3.0.
-    script = '[ "$1" = --version ] && exit 2; exec ox-zero "$@"'
+    script = f'[ "$1" = --version ] && exit 2; exec {shlex.join(MOCK_ENGINE)} "$@"'
 
     async def test(app, pilot) -> None:
         await until(pilot, lambda: app.sub_title != "…")

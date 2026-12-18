@@ -1,5 +1,5 @@
 """Released engines: installing the wheel of a GitHub release into a cache folder of its own,
-so the TUI can analyse with an older build (docs/design/tui.md#starting-it)."""
+so the TUI can analyse with an older build (docs/design.md#starting-it)."""
 
 import fcntl
 import os
