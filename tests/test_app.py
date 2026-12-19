@@ -7,6 +7,7 @@ import asyncio
 import shlex
 import time
 
+import pytest
 from conftest import MOCK_ENGINE
 from textual.widgets import Select
 
@@ -431,3 +432,25 @@ def test_another_major_version_is_flagged_in_the_header() -> None:
         await report(app, pilot)
 
     run(test, engine=["sh", "-c", script, "next-build"])
+
+
+def test_space_plays_the_best_move_even_with_the_picker_focused() -> None:
+    async def test(app, pilot) -> None:
+        await report(app, pilot)
+        picker(app).focus()
+        await pilot.pause()
+        await pilot.press("space")
+        await settle(app, pilot)
+        assert len(app.history.moves) == 1
+
+    run(test)
+
+
+def test_the_picker_offers_no_blank_choice() -> None:
+    async def test(app, pilot) -> None:
+        await until(pilot, lambda: app.engine_name is not None)
+        with pytest.raises(Exception):  # noqa: B017 - Select refuses a blank value
+            picker(app).clear()
+        assert picker(app).value == "mock-1"
+
+    run(test)

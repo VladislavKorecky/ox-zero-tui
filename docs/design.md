@@ -43,7 +43,7 @@ One screen:
 - **Eval bar** at the far left, level with the board's rows: X's share of the evaluation, `(eval + 1) / 2`, fills it from the bottom in X's colour, and O's share from the top in O's colour. While there is no evaluation, the bar is dimmed. The evaluation is from X's perspective, as the engine reports it.
 - **Board** next to it, with row and column labels. X and O have their own colours, and the last move is highlighted. Hovering over a legal empty cell previews the mark of the side to move, in terminals that report mouse motion.
 - **Side panel** on the right:
-  - the engine picker, listing the build's engines. Picking one restarts the analysis with it and hands the keys back to the board;
+  - the engine picker, listing the build's engines. It appears once the build has answered, starting on the first engine. Picking one restarts the analysis with it;
   - the status line (`X to move`, `X wins`, `O wins`, `Draw`);
   - the analysis: the evaluation, the simulations and seconds searched, the five most visited moves with their share of the visits, and the start of the expected line of play;
   - the move list as numbered pairs, X's move then O's, under a `start` line. The shown position is highlighted.

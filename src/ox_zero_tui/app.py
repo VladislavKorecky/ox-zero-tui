@@ -66,7 +66,8 @@ class OxZeroApp(App):
         Binding("right", "forward", "Forward", priority=True),
         Binding("home", "start", "Start", priority=True),
         Binding("end", "end", "End", priority=True),
-        Binding("space", "play_best", "Best move"),
+        # A priority binding, so Space plays even while the engine picker has focus.
+        Binding("space", "play_best", "Best move", priority=True),
         Binding("h", "toggle_analysis", "Hide/show analysis"),
         Binding("n", "new_game", "New game"),
         Binding("q", "quit", "Quit"),
@@ -97,7 +98,6 @@ class OxZeroApp(App):
             yield EvalBar(BOARD_SIZE)
             yield Board(BOARD_SIZE)
             with Vertical(id="side"):
-                yield Select([], prompt="Engine", id="engine")
                 yield Static(id="status")
                 # Plain text: it can carry engine output, which isn't markup.
                 yield Static(id="analysis", markup=False)
@@ -120,26 +120,29 @@ class OxZeroApp(App):
         try:
             info = await self.engine.info()
         except EngineError as error:
+            if not self.query("#side"):  # the app closed while the build answered
+                return
             self.sub_title = "ox-zero unavailable"
             self.engine_problem = f"Engine error\n{error}"
             self.query_one("#analysis", Static).update(self.engine_problem)
+            return
+        if not self.query("#side"):  # the app closed while the build answered
             return
         major = info.version.partition(".")[0]
         untested = "" if major == SUPPORTED_MAJOR else " (untested major version)"
         self.sub_title = f"ox-zero {info.version}{untested}"
         self.engines = info.engines
-        picker = self.query_one("#engine", Select)
-        picker.set_options((name, name) for name in info.engines)
-        picker.value = info.engines[0]  # posts Select.Changed, which starts the analysis
+        # Built only now, with the engines, so it has no blank choice; it starts on the first
+        # engine and posts Select.Changed, which starts the analysis.
+        picker = Select(((name, name) for name in info.engines), allow_blank=False, id="engine")
+        await self.query_one("#side").mount(picker, before="#status")
 
     def on_select_changed(self, event: Select.Changed) -> None:
-        """Analyse the shown position with the picked engine, then hand the keys back to
-        the board, so Space plays the best move again."""
+        """Analyse the shown position with the picked engine."""
         if event.select.id != "engine" or event.value == Select.NULL:
             return
         self.engine_name = str(event.value)
         self.restart_analysis()
-        self.set_focus(None)
 
     def show(self, history: History) -> None:
         """Make `history` current, unless it is unchanged, as when stepping back from the
