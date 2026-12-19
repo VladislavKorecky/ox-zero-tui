@@ -454,3 +454,17 @@ def test_the_picker_offers_no_blank_choice() -> None:
         assert picker(app).value == "mock-1"
 
     run(test)
+
+
+def test_engine_names_are_shown_as_plain_text() -> None:
+    script = (
+        'if [ "$1" = info ]; then echo \'{"final": true, "version": "1.0.0", '
+        '"engines": ["big[/b]", "mcts[large]"]}\'; exit 0; fi; sleep 60'
+    )
+
+    async def test(app, pilot) -> None:
+        await until(pilot, lambda: app.engine_name is not None)
+        assert app.engine_name == "big[/b]"
+        assert "big[/b]" in str(picker(app).query_one("SelectCurrent Static").render())
+
+    run(test, engine=["sh", "-c", script, "odd-names"])

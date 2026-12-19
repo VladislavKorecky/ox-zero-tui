@@ -1,6 +1,7 @@
 """The TUI application: the board, the live analysis, the move list and the keys."""
 
 from oxox import Result
+from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -134,7 +135,9 @@ class OxZeroApp(App):
         self.engines = info.engines
         # Built only now, with the engines, so it has no blank choice; it starts on the first
         # engine and posts Select.Changed, which starts the analysis.
-        picker = Select(((name, name) for name in info.engines), allow_blank=False, id="engine")
+        # Names are shown as plain text: they come from the build, and aren't markup.
+        options = ((Text(name), name) for name in info.engines)
+        picker = Select(options, allow_blank=False, id="engine")
         await self.query_one("#side").mount(picker, before="#status")
 
     def on_select_changed(self, event: Select.Changed) -> None:
