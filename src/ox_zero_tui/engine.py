@@ -31,6 +31,14 @@ class EngineError(Exception):
 
 
 @dataclass(frozen=True)
+class Info:
+    """The build's answer to `info`: its version and the engines it ships."""
+
+    version: str
+    engines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class MoveStat:
     """One legal move in an analysis report: its share of the visits and its visit count."""
 
@@ -72,27 +80,48 @@ class EngineClient:
 
     command: list[str]
 
-    async def version(self) -> str | None:
-        """The last line the engine's `--version` prints, skipping any wrapper output before
-        it, or None if it fails or prints nothing, as builds before the flag existed do."""
+    async def info(self) -> Info:
+        """The build's version and engines.
+
+        Raises EngineError: `too_old` for a build from before ox-zero 1.0.0, which has no
+        `info`, and `bad_answer` for a build without engines.
+        """
+        process = await self._start([*self.command, "info", "--format", "json"])
         try:
-            process = await self._start([*self.command, "--version"])
-        except EngineError:
-            return None
-        try:
-            stdout, _ = await process.communicate()
+            stdout, stderr = await process.communicate()
         finally:
             await _kill(process)
-        lines = stdout.decode(errors="replace").strip().splitlines()
-        return lines[-1].strip() if process.returncode == 0 and lines else None
+        try:
+            answer = _final_answer(
+                stdout.decode(errors="replace"), stderr.decode(errors="replace"), process.returncode
+            )
+        except EngineError as error:
+            # Builds before 1.0.0 read --format first, so they refuse `info` in JSON too.
+            if error.code == "usage_error":
+                raise EngineError(
+                    "too_old", "this ox-zero has no `info`: install ox-zero 1.0.0 or later"
+                ) from error
+            raise
+        version, engines = answer.get("version"), answer.get("engines")
+        if not (
+            isinstance(version, str)
+            and isinstance(engines, list)
+            and engines
+            and all(isinstance(name, str) for name in engines)
+        ):
+            raise EngineError("bad_answer", f"unexpected info answer: {answer}")
+        return Info(version, tuple(engines))
 
-    async def analyse(self, moves: tuple[Move, ...], on_report: Callable[[Report], None]) -> None:
-        """Analyse the position reached by `moves`, passing every report to `on_report`.
+    async def analyse(
+        self, moves: tuple[Move, ...], engine: str, on_report: Callable[[Report], None]
+    ) -> None:
+        """Analyse the position reached by `moves` with the named `engine`, passing every
+        report to `on_report`.
 
         Runs until cancelled, which kills the engine. Returns after the final answer, which
         comes at once for a finished game; raises the engine's error.
         """
-        process = await self._spawn("analyse", moves, "--verbosity", "2")
+        process = await self._spawn("analyse", engine, moves)
         assert process.stdout is not None and process.stderr is not None
         # Read stderr alongside stdout, so the engine never blocks on a full stderr pipe.
         stderr = asyncio.create_task(process.stderr.read())
@@ -121,10 +150,11 @@ class EngineClient:
             await _kill(process)
 
     async def _spawn(
-        self, command: str, moves: tuple[Move, ...], *flags: str
+        self, command: str, engine: str, moves: tuple[Move, ...]
     ) -> asyncio.subprocess.Process:
-        """Start one request in JSON format, in a process group of its own."""
-        argv = [*self.command, command, "--format", "json", *flags]
+        """Start one search request with the named engine at verbosity 2 in JSON format, in
+        a process group of its own."""
+        argv = [*self.command, command, "--engine", engine, "--format", "json", "--verbosity", "2"]
         if moves:
             argv += ["--moves", *(f"{row},{col}" for row, col in moves)]
         return await self._start(argv)
@@ -200,6 +230,16 @@ def _raise_error(answer: dict) -> None:
     if not (isinstance(code, str) and isinstance(message, str)):
         raise EngineError("bad_answer", f"unexpected error answer: {answer}")
     raise EngineError(code, message)
+
+
+def _final_answer(stdout: str, stderr: str, exit_code: int | None) -> dict:
+    """Pick the final answer out of the engine's JSON Lines output, raising its error."""
+    for line in stdout.splitlines():
+        answer = _parse(line)
+        if answer is not None and answer.get("final") is True:
+            _raise_error(answer)
+            return answer
+    _no_answer(stdout, stderr, exit_code)
 
 
 def _no_answer(stdout: str, stderr: str, exit_code: int | None) -> NoReturn:
