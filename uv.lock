@@ -72,7 +72,7 @@ name = "ox-zero-tui"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "oxox" },
+    { name = "oxox-lib" },
     { name = "textual" },
 ]
 
@@ -84,7 +84,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "oxox", editable = "../oxox-lib" },
+    { name = "oxox-lib", editable = "../oxox-lib" },
     { name = "textual", specifier = ">=8.2.8" },
 ]
 
@@ -95,7 +95,7 @@ dev = [
 ]
 
 [[package]]
-name = "oxox"
+name = "oxox-lib"
 version = "1.0.0"
 source = { editable = "../oxox-lib" }
 
