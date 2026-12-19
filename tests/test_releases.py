@@ -1,4 +1,4 @@
-"""Installing released engines for the TUI (docs/design/tui.md#starting-it)."""
+"""Installing released engines for the TUI (docs/design.md#starting-it)."""
 
 import subprocess
 from pathlib import Path

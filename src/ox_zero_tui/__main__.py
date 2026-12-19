@@ -17,7 +17,7 @@ DEFAULT_ENGINE = "ox-zero"
 
 
 def engine_command(argv: list[str]) -> list[str]:
-    """The engine command from the flags (docs/design/tui.md#starting-it).
+    """The engine command from the flags (docs/design.md#starting-it).
 
     `--engine` names an existing file, run as the engine, or else a release version, which
     is installed into the cache on first use. Without it, `ox-zero` from the PATH runs.
@@ -64,21 +64,11 @@ def engine_command(argv: list[str]) -> list[str]:
 def main(argv: list[str] | None = None) -> None:
     """Run the TUI against the engine command given by the flags in `argv`.
 
-    The flags are read before Textual is imported, so `--help` works without it. The
-    `ox-zero-tui` command is installed with the engine even without the `tui` extra, so a
-    missing Textual gets an explanation rather than a traceback.
+    The flags are read before Textual is imported, so `--help` answers at once.
     """
     command = engine_command(sys.argv[1:] if argv is None else argv)
-    try:
-        from ox_zero_tui.app import OxZeroApp
-    except ModuleNotFoundError as error:
-        if error.name is None or error.name.partition(".")[0] != "textual":
-            raise
-        print(
-            f"ox-zero-tui needs the `tui` extra ({error}). Install `ox-zero[tui]`.",
-            file=sys.stderr,
-        )
-        raise SystemExit(1) from error
+    from ox_zero_tui.app import OxZeroApp
+
     OxZeroApp(command).run()
 
 

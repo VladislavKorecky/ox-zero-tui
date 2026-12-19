@@ -1,4 +1,4 @@
-"""Talks to the engine by running `ox-zero` commands, as described in docs/design/cli.md."""
+"""Talks to the engine by running `ox-zero` commands, as ox-zero's CLI protocol describes."""
 
 import asyncio
 import contextlib
@@ -28,17 +28,6 @@ class EngineError(Exception):
         super().__init__(f"{code}: {message}")
         self.code = code
         self.message = message
-
-
-@dataclass(frozen=True)
-class Status:
-    """The engine's answer to `status`: the result, the side to move and the legal moves."""
-
-    result: str
-    """`ongoing`, `x_wins`, `o_wins` or `draw`."""
-    to_move: str | None
-    """`x` or `o`, or None once the game has ended."""
-    legal: frozenset[Move]
 
 
 @dataclass(frozen=True)
@@ -96,28 +85,6 @@ class EngineClient:
             await _kill(process)
         lines = stdout.decode(errors="replace").strip().splitlines()
         return lines[-1].strip() if process.returncode == 0 and lines else None
-
-    async def status(self, moves: tuple[Move, ...]) -> Status:
-        """Ask for the status of the position reached by playing `moves` on the empty board."""
-        process = await self._spawn("status", moves)
-        try:
-            stdout, stderr = await process.communicate()
-        finally:
-            await _kill(process)
-        answer = _final_answer(
-            stdout.decode(errors="replace"), stderr.decode(errors="replace"), process.returncode
-        )
-        keys = ("status", "to_move", "legal")
-        result, to_move, legal = (answer.get(key) for key in keys)
-        if not (
-            all(key in answer for key in keys)
-            and isinstance(result, str)
-            and to_move in ("x", "o", None)
-            and isinstance(legal, list)
-            and all(_is_move(move) for move in legal)
-        ):
-            raise EngineError("bad_answer", f"unexpected status answer: {answer}")
-        return Status(result, to_move, frozenset((row, col) for row, col in legal))
 
     async def analyse(self, moves: tuple[Move, ...], on_report: Callable[[Report], None]) -> None:
         """Analyse the position reached by `moves`, passing every report to `on_report`.
@@ -233,16 +200,6 @@ def _raise_error(answer: dict) -> None:
     if not (isinstance(code, str) and isinstance(message, str)):
         raise EngineError("bad_answer", f"unexpected error answer: {answer}")
     raise EngineError(code, message)
-
-
-def _final_answer(stdout: str, stderr: str, exit_code: int | None) -> dict:
-    """Pick the final answer out of the engine's JSON Lines output, raising its error."""
-    for line in stdout.splitlines():
-        answer = _parse(line)
-        if answer is not None and answer.get("final") is True:
-            _raise_error(answer)
-            return answer
-    _no_answer(stdout, stderr, exit_code)
 
 
 def _no_answer(stdout: str, stderr: str, exit_code: int | None) -> NoReturn:

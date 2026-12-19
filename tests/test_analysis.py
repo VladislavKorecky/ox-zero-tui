@@ -1,4 +1,4 @@
-"""Analysis panel text tests. Expected layout comes from docs/design/tui.md#layout."""
+"""Analysis panel text tests. Expected layout comes from docs/design.md#layout."""
 
 from ox_zero_tui.analysis import LINE_MOVES, describe
 from ox_zero_tui.engine import MoveStat, Report

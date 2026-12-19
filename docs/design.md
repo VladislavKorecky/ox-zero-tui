@@ -1,15 +1,16 @@
-# TUI
+# Design
 
-A terminal interface to the engine, built with [Textual](https://textual.textualize.io): an open analysis board, as in chess analysis software. The engine analyses whatever position is shown, all the time, and shows what it is thinking. Playing against it means hiding its thoughts and letting it pick its moves.
+A terminal interface to the ox-zero engine, built with [Textual](https://textual.textualize.io): an open analysis board, as in chess analysis software. The engine analyses whatever position is shown, all the time, and shows what it is thinking. Playing against it means hiding its thoughts and letting it pick its moves.
 
 ## Boundary
 
-The TUI is its own top-level package, `ox_zero_tui`, shipped in the same distribution as the engine. It talks to the engine only by running `ox-zero` commands and reading their JSON answers (see [CLI](cli.md)), and never imports `ox_zero`. That keeps it movable to a repository of its own, and makes it the first real user of the CLI protocol: anything awkward it runs into is a protocol issue.
+The TUI is a frontend on top of two independent pieces:
 
-Textual is an optional dependency, behind the `tui` extra, so installing the engine alone doesn't pull it in. The engine installs an `ox-zero-tui` command, which starts the app if the extra is installed and otherwise says how to install it; `python -m ox_zero_tui` does the same.
+- **The rules come from [oxox](https://github.com/VladislavKorecky/oxox-lib).** It decides legality, whose turn it is and how a game ends, at once and without the engine. A missing or broken engine leaves the board playable.
+- **The analysis comes from ox-zero,** which the TUI runs only through `ox-zero` commands, reading their JSON answers (see its [CLI](https://github.com/VladislavKorecky/ox-zero/blob/main/docs/design/cli.md)). It never imports ox-zero, so any build that speaks the protocol works, including an older release or a local checkout.
 
 ```
-uv tool install "ox-zero[tui] @ <wheel URL>"
+uv tool install git+https://github.com/VladislavKorecky/ox-zero-tui
 ox-zero-tui
 ```
 
@@ -21,7 +22,7 @@ ox-zero-tui
 2. **A release:** otherwise a version such as `0.2.0` or `v0.2.0` runs that GitHub release. On first use, the TUI downloads the release's wheel and installs it with uv into `~/.cache/ox-zero/releases/<version>` (under `$XDG_CACHE_HOME` when that is set), saying so on stderr. Later runs reuse the install, with no network. An interrupted install is redone, and so is one whose Python has since been removed. Two TUIs starting the same release at once install it only once. uv is needed only for this. A release that can't be installed, such as a version with no release, exits with code 1.
 3. **Anything else** is a usage error with exit code 2.
 
-Without `--engine`, the TUI runs `ox-zero` from the `PATH`, which after the install above is the wheel's own.
+Without `--engine`, the TUI runs `ox-zero` from the `PATH`.
 
 ```
 ox-zero-tui --engine 0.2.0
@@ -35,15 +36,15 @@ An unknown flag is a usage error too. Flags must be spelled in full: an abbrevia
 The TUI holds the game; the engine holds none of it.
 
 - **History:** the moves played, as a single line, and a cursor marking the shown position. Playing a move from an earlier position discards the moves after it.
-- **Status:** for every position it shows, the TUI asks `ox-zero status` for the result, the side to move and the legal moves. Until the answer arrives, clicks on the board are ignored, so every move the TUI plays is one the engine called legal. If the engine can't be run or answers with an error, the TUI shows the error in place of the status.
+- **Status:** for every position it shows, the TUI takes the result, the side to move and the legal moves from oxox, so every move it plays is legal.
 - **Analysis:** for every position it shows, the TUI also runs `ox-zero analyse --verbosity 2` and displays each progress report. The search runs until the shown position changes. Then the TUI kills the old search and starts a new one, so the analysis on screen always belongs to the shown position. A finished game gets its exact evaluation at once. Analysis errors appear in the analysis panel.
-- **Retrying:** showing the same position again, such as `Home` at the start or clicking the current move, retries whichever of its requests failed and leaves the others running.
+- **Retrying:** showing the same position again, such as `Home` at the start or clicking the current move, retries its analysis if it failed and otherwise leaves it running.
 
-Every game starts from the CLI's default position, the empty 12×12 board.
+Every game starts from the engine's default position, the empty 12×12 board.
 
 ## Engine processes
 
-Every request is a fresh `ox-zero` process, as the [CLI](cli.md) prescribes. Each runs in a process group of its own, and a request that is no longer wanted, such as the analysis of a position that is no longer shown, is ended by killing the whole group with SIGKILL. The group catches the engine's children too, such as when a local build is a wrapper script. SIGKILL rather than the engine's graceful stop, because nobody reads the final answer of a replaced search.
+Every request is a fresh `ox-zero` process, as the [CLI](https://github.com/VladislavKorecky/ox-zero/blob/main/docs/design/cli.md) prescribes. Each runs in a process group of its own, and a request that is no longer wanted, such as the analysis of a position that is no longer shown, is ended by killing the whole group with SIGKILL. The group catches the engine's children too, such as when a local build is a wrapper script. SIGKILL rather than the engine's graceful stop, because nobody reads the final answer of a replaced search.
 
 ## Layout
 
