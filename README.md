@@ -3,8 +3,7 @@ A terminal analysis board for OXOX. The [ox-zero](https://github.com/VladislavKo
 
 ```
 uv tool install git+https://github.com/VladislavKorecky/ox-zero-tui
-ox-zero-tui --engine 0.3.0     # a released engine, downloaded once
-ox-zero-tui                    # ox-zero from the PATH
+ox-zero-tui     # runs ox-zero 1.0.0 or later from the PATH; pick an engine in the app
 ```
 
 ## Docs

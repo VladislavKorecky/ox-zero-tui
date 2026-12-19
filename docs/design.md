@@ -16,20 +16,9 @@ ox-zero-tui
 
 ## Starting it
 
-`--engine` picks the build the TUI runs as its engine. Its value is read in this order:
+`ox-zero-tui` takes no flags beyond `--help`. It runs the `ox-zero` it finds on the `PATH`, which must be 1.0.0 or later: earlier builds have no named engines. Installing or upgrading ox-zero is up to the user, so the TUI never downloads anything.
 
-1. **A local build:** a path to an existing file runs that program. The path is taken as written, with no shell splitting, and a file that isn't executable is a usage error.
-2. **A release:** otherwise a version such as `0.2.0` or `v0.2.0` runs that GitHub release. On first use, the TUI downloads the release's wheel and installs it with uv into `~/.cache/ox-zero/releases/<version>` (under `$XDG_CACHE_HOME` when that is set), saying so on stderr. Later runs reuse the install, with no network. An interrupted install is redone, and so is one whose Python has since been removed. Two TUIs starting the same release at once install it only once. uv is needed only for this. A release that can't be installed, such as a version with no release, exits with code 1.
-3. **Anything else** is a usage error with exit code 2.
-
-Without `--engine`, the TUI runs `ox-zero` from the `PATH`.
-
-```
-ox-zero-tui --engine 0.2.0
-ox-zero-tui --engine .venv/bin/ox-zero
-```
-
-An unknown flag is a usage error too. Flags must be spelled in full: an abbreviation such as `--eng` is an unknown flag. The engine is fixed for the session; comparing builds means running one TUI per build. Deleting the cache folder is safe: a release is downloaded again when it's next used.
+At start, it asks the build's [`info`](https://github.com/VladislavKorecky/ox-zero/blob/main/docs/design/cli.md#info) for its version and engines. The header names the version, and the engine picker offers the engines, starting on the first. A version whose major isn't 1, the one whose CLI the TUI speaks, is marked as untested in the header but used all the same. A build that can't answer `info`, such as one from before 1.0.0 or none at all, leaves the board playable without analysis, and the analysis panel says why.
 
 ## State
 
@@ -37,7 +26,7 @@ The TUI holds the game; the engine holds none of it.
 
 - **History:** the moves played, as a single line, and a cursor marking the shown position. Playing a move from an earlier position discards the moves after it.
 - **Status:** for every position it shows, the TUI takes the result, the side to move and the legal moves from oxox, so every move it plays is legal.
-- **Analysis:** for every position it shows, the TUI also runs `ox-zero analyse --verbosity 2` and displays each progress report. The search runs until the shown position changes. Then the TUI kills the old search and starts a new one, so the analysis on screen always belongs to the shown position. A finished game gets its exact evaluation at once. Analysis errors appear in the analysis panel.
+- **Analysis:** for every position it shows, the TUI also runs `ox-zero analyse --engine NAME --verbosity 2` with the picked engine and displays each progress report. The search runs until the shown position or the picked engine changes. Then the TUI kills the old search and starts a new one, so the analysis on screen always belongs to the shown position and engine. A finished game gets its exact evaluation at once. Analysis errors appear in the analysis panel.
 - **Retrying:** showing the same position again, such as `Home` at the start or clicking the current move, retries its analysis if it failed and otherwise leaves it running.
 
 Every game starts from the engine's default position, the empty 12×12 board.
@@ -50,10 +39,11 @@ Every request is a fresh `ox-zero` process, as the [CLI](https://github.com/Vlad
 
 One screen:
 
-- **Header** naming the engine build: the last line its `--version` prints, such as `ox-zero 0.3.0`, `…` until it answers, or `version unknown` for builds without the flag.
+- **Header** naming the build, such as `ox-zero 1.0.0`, `…` until it answers, or `ox-zero unavailable` when it can't.
 - **Eval bar** at the far left, level with the board's rows: X's share of the evaluation, `(eval + 1) / 2`, fills it from the bottom in X's colour, and O's share from the top in O's colour. While there is no evaluation, the bar is dimmed. The evaluation is from X's perspective, as the engine reports it.
 - **Board** next to it, with row and column labels. X and O have their own colours, and the last move is highlighted. Hovering over a legal empty cell previews the mark of the side to move, in terminals that report mouse motion.
 - **Side panel** on the right:
+  - the engine picker, listing the build's engines. Picking one restarts the analysis with it and hands the keys back to the board;
   - the status line (`X to move`, `X wins`, `O wins`, `Draw`);
   - the analysis: the evaluation, the simulations and seconds searched, the five most visited moves with their share of the visits, and the start of the expected line of play;
   - the move list as numbered pairs, X's move then O's, under a `start` line. The shown position is highlighted.
