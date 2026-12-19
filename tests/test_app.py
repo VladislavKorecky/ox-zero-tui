@@ -7,7 +7,9 @@ import asyncio
 import shlex
 import time
 
+import pytest
 from conftest import MOCK_ENGINE
+from textual.widgets import Select
 
 from ox_zero_tui.app import OxZeroApp
 from ox_zero_tui.board import Board
@@ -295,8 +297,13 @@ def test_hiding_the_analysis_keeps_the_engine_running() -> None:
     run(test)
 
 
+def answering_info(script: str) -> str:
+    """A shell script that leaves `info` to the mock engine and runs `script` otherwise."""
+    return f'if [ "$1" = info ]; then exec {shlex.join(MOCK_ENGINE)} "$@"; fi; {script}'
+
+
 def test_an_analysis_failure_is_shown_in_the_panel() -> None:
-    script = "echo 'analysis [/b] broke' >&2; exit 1"
+    script = answering_info("echo 'analysis [/b] broke' >&2; exit 1")
 
     async def test(app, pilot) -> None:
         await until(pilot, lambda: "Engine error" in panel_text(app))
@@ -311,7 +318,7 @@ def test_a_failed_analysis_leaves_no_stale_report() -> None:
         '{"final": false, "status": "ongoing", "eval": 0.5, "best": [5, 5], "line": [[5, 5]], '
         '"sims": 10, "time": 100, "moves": [{"move": [5, 5], "prob": 1.0, "visits": 10}]}'
     )
-    script = f"printf '%s\\n' '{progress}'; sleep 0.3; exit 1"
+    script = answering_info(f"printf '%s\\n' '{progress}'; sleep 0.3; exit 1")
 
     async def test(app, pilot) -> None:
         await until(pilot, lambda: "Engine error" in panel_text(app))
@@ -352,24 +359,112 @@ def test_a_new_game_retries_a_failed_start(tmp_path) -> None:
     run(test, engine=["sh", "-c", script, "flaky-engine"])
 
 
-# --- Header --------------------------------------------------------------------------------
+# --- Engines and the header ---------------------------------------------------------------
 
 
-def test_the_header_names_the_engine_build() -> None:
+def picker(app) -> Select:
+    return app.query_one("#engine", Select)
+
+
+def test_the_header_names_the_build() -> None:
     async def test(app, pilot) -> None:
         assert app.title == "ox-zero-tui"
         await until(pilot, lambda: app.sub_title != "…")
-        assert app.sub_title == "ox-zero mock"
+        assert app.sub_title == "ox-zero 1.0.0"
 
     run(test)
 
 
-def test_a_build_without_a_version_is_named_unknown() -> None:
-    # Answers everything but `--version`, like builds before 0.3.0.
-    script = f'[ "$1" = --version ] && exit 2; exec {shlex.join(MOCK_ENGINE)} "$@"'
+def test_the_picker_offers_the_builds_engines_and_starts_on_the_first() -> None:
+    async def test(app, pilot) -> None:
+        await until(pilot, lambda: app.engine_name is not None)
+        assert app.engines == ("mock-1", "mock-2")
+        assert picker(app).value == "mock-1"
+        await report(app, pilot)
+
+    run(test)
+
+
+def test_picking_an_engine_restarts_the_analysis_with_it(tmp_path) -> None:
+    log = tmp_path / "requests"
+    script = f'echo "$@" >> {log}; exec {shlex.join(MOCK_ENGINE)} "$@"'
+
+    async def test(app, pilot) -> None:
+        await report(app, pilot)
+        picker(app).value = "mock-2"
+        await pilot.pause()
+        await until(pilot, lambda: app.report is not None)
+        analyses = [line for line in log.read_text().splitlines() if line.startswith("analyse")]
+        assert [line.split()[2] for line in analyses] == ["mock-1", "mock-2"]
+        await click(app, pilot, (5, 5))
+        await report(app, pilot)
+        assert "--engine mock-2" in log.read_text().splitlines()[-1]
+
+    run(test, engine=["sh", "-c", script, "logging-engine"])
+
+
+def test_a_build_from_before_1_0_0_is_explained_and_the_board_still_plays() -> None:
+    old = (
+        'echo \'{"final": true, "error": {"code": "usage_error", "message": "invalid choice"}}\'; '
+        "exit 2"
+    )
+
+    async def test(app, pilot) -> None:
+        await until(pilot, lambda: "1.0.0" in panel_text(app))
+        assert app.sub_title == "ox-zero unavailable"
+        await click(app, pilot, (5, 5))
+        assert app.history.moves == ((5, 5),)
+        assert "1.0.0" in panel_text(app)  # still explained after the position changed
+
+    run(test, engine=["sh", "-c", old, "old-build"])
+
+
+def test_another_major_version_is_flagged_in_the_header() -> None:
+    script = (
+        'if [ "$1" = info ]; then echo \'{"final": true, "version": "2.0.0", '
+        '"engines": ["mock-1"]}\'; exit 0; fi; '
+        f'exec {shlex.join(MOCK_ENGINE)} "$@"'
+    )
 
     async def test(app, pilot) -> None:
         await until(pilot, lambda: app.sub_title != "…")
-        assert app.sub_title == "version unknown"
+        assert app.sub_title == "ox-zero 2.0.0 (untested major version)"
+        await report(app, pilot)
 
-    run(test, engine=["sh", "-c", script, "old-build"])
+    run(test, engine=["sh", "-c", script, "next-build"])
+
+
+def test_space_plays_the_best_move_even_with_the_picker_focused() -> None:
+    async def test(app, pilot) -> None:
+        await report(app, pilot)
+        picker(app).focus()
+        await pilot.pause()
+        await pilot.press("space")
+        await settle(app, pilot)
+        assert len(app.history.moves) == 1
+
+    run(test)
+
+
+def test_the_picker_offers_no_blank_choice() -> None:
+    async def test(app, pilot) -> None:
+        await until(pilot, lambda: app.engine_name is not None)
+        with pytest.raises(Exception):  # noqa: B017 - Select refuses a blank value
+            picker(app).clear()
+        assert picker(app).value == "mock-1"
+
+    run(test)
+
+
+def test_engine_names_are_shown_as_plain_text() -> None:
+    script = (
+        'if [ "$1" = info ]; then echo \'{"final": true, "version": "1.0.0", '
+        '"engines": ["big[/b]", "mcts[large]"]}\'; exit 0; fi; sleep 60'
+    )
+
+    async def test(app, pilot) -> None:
+        await until(pilot, lambda: app.engine_name is not None)
+        assert app.engine_name == "big[/b]"
+        assert "big[/b]" in str(picker(app).query_one("SelectCurrent Static").render())
+
+    run(test, engine=["sh", "-c", script, "odd-names"])

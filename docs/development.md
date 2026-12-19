@@ -10,10 +10,10 @@ The project is managed with [uv](https://docs.astral.sh/uv/). The Python version
 uv sync
 ```
 
-To run it against a local ox-zero checkout:
+It runs the `ox-zero` on the `PATH`. To run it against a local ox-zero checkout, put that checkout's environment first:
 
 ```
-uv run ox-zero-tui --engine ../ox-zero/.venv/bin/ox-zero
+PATH="$PWD/../ox-zero/.venv/bin:$PATH" uv run ox-zero-tui
 ```
 
 ## Layout
@@ -27,7 +27,7 @@ uv run ox-zero-tui --engine ../ox-zero/.venv/bin/ox-zero
 uv run pytest
 ```
 
-The suite runs against a **mock engine**: a small script that speaks the parts of the protocol the TUI uses, `--version` and `analyse`, with fake searches. It keeps the tests fast, and independent of the engine's own bugs and of PyTorch.
+The suite runs against a **mock engine**: a small script that speaks the parts of the protocol the TUI uses, `info` and `analyse`, with two engines and fake searches. It keeps the tests fast, and independent of the engine's own bugs and of PyTorch.
 
 **Contract tests** in `tests/test_engine.py` also run against a real ox-zero build, which keeps the mock in step with the protocol. They are integration tests, left out by default:
 

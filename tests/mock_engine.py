@@ -3,12 +3,14 @@
 Run as `python mock_engine.py …`. It plays no OXOX: the rules come from oxox, and every
 search is fake but well-formed.
 
-- `--version` prints `ox-zero mock`.
-- `analyse --format json --verbosity 2 [--moves r,c …]` prints a progress report every
-  `REPORT_SECONDS` until it is stopped with SIGINT or SIGTERM, then a final answer. A finished
+- `info --format json` answers version 1.0.0 and the engines `mock-1` and `mock-2`.
+- `analyse --engine NAME --format json --verbosity 2 [--moves r,c …]` prints a progress
+  report every `REPORT_SECONDS` until it is stopped with SIGINT or SIGTERM, then a final
+  answer. A finished
   game gets its final answer at once, with the exact evaluation. Every legal move is in
   `moves`, with visits falling in flat-index order, so the best move is the first legal one.
-- Anything else is a `usage_error`; a bad move is an `illegal_move`.
+- Anything else, such as an engine it doesn't ship, is a `usage_error`; a bad move is an
+  `illegal_move`.
 
 The contract tests in test_engine.py run against this and, with `-m integration`, against a
 real build, which keeps the two in step.
@@ -30,7 +32,8 @@ from oxox import (
     to_row_col,
 )
 
-VERSION = "ox-zero mock"
+VERSION = "1.0.0"
+ENGINES = ["mock-1", "mock-2"]
 BOARD_SIZE = 12
 REPORT_SECONDS = 0.02
 EXIT_CODES = {"usage_error": 2, "illegal_move": 4}
@@ -38,12 +41,16 @@ EXIT_CODES = {"usage_error": 2, "illegal_move": 4}
 
 def main(argv: list[str]) -> None:
     """Answer one request, as `ox-zero` would."""
-    if argv == ["--version"]:
-        print(VERSION)
+    if argv == ["info", "--format", "json"]:
+        answer({"version": VERSION, "engines": ENGINES})
         return
-    if argv[:5] != ["analyse", "--format", "json", "--verbosity", "2"]:
+    if argv[:2] != ["analyse", "--engine"] or argv[3:7] != [
+        "--format", "json", "--verbosity", "2"
+    ]:  # fmt: skip
         fail("usage_error", f"the mock engine can't answer {argv}")
-    rest = argv[5:]
+    if argv[2] not in ENGINES:
+        fail("usage_error", f"no engine {argv[2]!r}; choose from {', '.join(ENGINES)}")
+    rest = argv[7:]
     if rest and rest[0] != "--moves":
         fail("usage_error", f"unknown flags {rest}")
     position = empty_position(BOARD_SIZE)
@@ -99,7 +106,7 @@ def search(position, sims: int) -> dict:
 
 def answer(fields: dict, final: bool = True) -> None:
     """Print one JSON Lines answer. A finished game's answer gets its exact evaluation."""
-    if final and "best" not in fields and "error" not in fields:
+    if final and "status" in fields and "best" not in fields:
         fields["eval"] = SCORE_FOR_X[Result(fields["status"])]
     print(json.dumps({"final": final, **fields}), flush=True)
 

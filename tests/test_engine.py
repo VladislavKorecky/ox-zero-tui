@@ -1,5 +1,5 @@
 """Engine client tests. Expected values come from ox-zero's CLI protocol (docs/design/cli.md
-in ox-zero): its errors, `analyse` reports and `--version`.
+in ox-zero): its errors, `analyse` reports and `info`.
 
 Tests taking `engine_command` are contract tests: they run against the mock engine and, with
 `-m integration`, against a real build.
@@ -14,7 +14,7 @@ import time
 import pytest
 from conftest import MOCK_ENGINE
 
-from ox_zero_tui.engine import EngineClient, EngineError, Report
+from ox_zero_tui.engine import EngineClient, EngineError, Info, Report
 
 
 def answering(line: str) -> EngineClient:
@@ -56,7 +56,7 @@ def test_no_answer_reports_the_exit_code() -> None:
 # --- analyse -------------------------------------------------------------------------------
 
 
-async def collect(engine: EngineClient, moves, count: int) -> list[Report]:
+async def collect(engine: EngineClient, moves, count: int, name: str = "mock-1") -> list[Report]:
     """Run an analysis until it has sent `count` reports or ended, then cancel it."""
     reports: list[Report] = []
     done = asyncio.Event()
@@ -66,7 +66,7 @@ async def collect(engine: EngineClient, moves, count: int) -> list[Report]:
         if len(reports) >= count:
             done.set()
 
-    task = asyncio.create_task(engine.analyse(moves, on_report))
+    task = asyncio.create_task(engine.analyse(moves, name, on_report))
     waiter = asyncio.create_task(done.wait())
     await asyncio.wait([task, waiter], timeout=10, return_when=asyncio.FIRST_COMPLETED)
     task.cancel()
@@ -76,8 +76,14 @@ async def collect(engine: EngineClient, moves, count: int) -> list[Report]:
     return reports
 
 
+def first_engine(command: list[str]) -> str:
+    """The first engine the build at `command` ships."""
+    return asyncio.run(EngineClient(command).info()).engines[0]
+
+
 def test_analyse_streams_progress_reports(engine_command) -> None:
-    reports = asyncio.run(collect(EngineClient(engine_command), ((5, 5),), 2))
+    client = EngineClient(engine_command)
+    reports = asyncio.run(collect(client, ((5, 5),), 2, first_engine(engine_command)))
     assert len(reports) == 2
     report = reports[-1]
     assert report.final is False
@@ -92,7 +98,8 @@ def test_analyse_streams_progress_reports(engine_command) -> None:
 
 
 def test_analyse_of_a_finished_game_is_one_final_answer(engine_command) -> None:
-    reports = asyncio.run(collect(EngineClient(engine_command), ((5, 5), (5, 6), (5, 7)), 2))
+    client, name = EngineClient(engine_command), first_engine(engine_command)
+    reports = asyncio.run(collect(client, ((5, 5), (5, 6), (5, 7)), 2, name))
     assert reports == [
         Report(
             final=True,
@@ -109,7 +116,9 @@ def test_analyse_of_a_finished_game_is_one_final_answer(engine_command) -> None:
 
 def test_analyse_errors_are_raised(engine_command) -> None:
     with pytest.raises(EngineError) as error:
-        asyncio.run(collect(EngineClient(engine_command), ((5, 5), (5, 5)), 1))
+        asyncio.run(
+            collect(EngineClient(engine_command), ((5, 5), (5, 5)), 1, first_engine(engine_command))
+        )
     assert error.value.code == "illegal_move"
 
 
@@ -155,29 +164,62 @@ def test_an_output_line_over_the_limit_is_an_engine_error() -> None:
         asyncio.run(collect(engine, (), 1))
 
 
-# --- version -------------------------------------------------------------------------------
+def test_analyse_runs_the_named_engine(tmp_path) -> None:
+    log = tmp_path / "argv"
+    script = f'echo "$@" > {log}; exec {shlex.join(MOCK_ENGINE)} "$@"'
+    asyncio.run(collect(EngineClient(["sh", "-c", script, "logging"]), (), 1, "mock-2"))
+    assert "--engine mock-2" in log.read_text()
 
 
-def test_version_is_what_the_engine_prints() -> None:
-    assert asyncio.run(EngineClient(MOCK_ENGINE).version()) == "ox-zero mock"
+def test_an_unknown_engine_is_an_engine_error() -> None:
+    with pytest.raises(EngineError) as error:
+        asyncio.run(collect(EngineClient(MOCK_ENGINE), (), 1, "large-9"))
+    assert error.value.code == "usage_error"
 
 
-def test_a_build_names_itself(engine_command) -> None:
-    assert asyncio.run(EngineClient(engine_command).version()).startswith("ox-zero ")
+# --- info ----------------------------------------------------------------------------------
 
 
-def test_only_the_last_line_is_the_version() -> None:
-    engine = EngineClient(["sh", "-c", "echo building...; echo; echo 'ox-zero 9.9.9'", "noisy"])
-    assert asyncio.run(engine.version()) == "ox-zero 9.9.9"
+def test_info_names_the_version_and_engines() -> None:
+    assert asyncio.run(EngineClient(MOCK_ENGINE).info()) == Info("1.0.0", ("mock-1", "mock-2"))
+
+
+def test_a_build_lists_its_engines(engine_command) -> None:
+    info = asyncio.run(EngineClient(engine_command).info())
+    assert info.version.count(".") == 2
+    assert info.engines
 
 
 @pytest.mark.parametrize(
     "command",
     [
-        ["sh", "-c", "echo 'usage: ox-zero' >&2; exit 2", "old-build"],  # no --version yet
-        ["sh", "-c", "exit 0", "silent-build"],
-        ["ox-zero-does-not-exist"],
+        # A build from before 1.0.0, which has no `info` command.
+        ["sh", "-c", 'echo \'{"final": true, "error": {"code": "usage_error", '
+         '"message": "invalid choice"}}\'; exit 2', "old-build"],
+    ],
+)  # fmt: skip
+def test_a_build_without_info_is_too_old(command: list[str]) -> None:
+    with pytest.raises(EngineError) as error:
+        asyncio.run(EngineClient(command).info())
+    assert error.value.code == "too_old"
+    assert "1.0.0" in error.value.message
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '{"final": true, "version": 1, "engines": []}',  # version isn't text
+        '{"final": true, "version": "1.0.0", "engines": "x"}',  # engines isn't a list
+        '{"final": true, "version": "1.0.0", "engines": []}',  # no engines
     ],
 )
-def test_a_build_without_a_version_has_none(command: list[str]) -> None:
-    assert asyncio.run(EngineClient(command).version()) is None
+def test_info_of_the_wrong_shape_is_an_engine_error(line: str) -> None:
+    with pytest.raises(EngineError) as error:
+        asyncio.run(answering(line).info())
+    assert error.value.code == "bad_answer"
+
+
+def test_a_missing_engine_command_has_no_info() -> None:
+    with pytest.raises(EngineError) as error:
+        asyncio.run(EngineClient(["ox-zero-does-not-exist"]).info())
+    assert error.value.code == "not_started"
