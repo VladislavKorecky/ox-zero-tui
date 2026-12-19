@@ -84,7 +84,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "oxox", editable = "../oxox" },
+    { name = "oxox", editable = "../oxox-lib" },
     { name = "textual", specifier = ">=8.2.8" },
 ]
 
@@ -97,7 +97,7 @@ dev = [
 [[package]]
 name = "oxox"
 version = "1.0.0"
-source = { editable = "../oxox" }
+source = { editable = "../oxox-lib" }
 
 [package.metadata]
 

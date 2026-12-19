@@ -29,7 +29,7 @@ build-backend = "uv_build"
 
 # TODO: drop before merging, once oxox 1.0.0 is on PyPI.
 [tool.uv.sources]
-oxox = { path = "../oxox", editable = true }
+oxox = { path = "../oxox-lib", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

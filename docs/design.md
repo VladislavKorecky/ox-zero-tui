@@ -6,7 +6,7 @@ A terminal interface to the ox-zero engine, built with [Textual](https://textual
 
 The TUI is a frontend on top of two independent pieces:
 
-- **The rules come from [oxox](https://github.com/VladislavKorecky/oxox).** It decides legality, whose turn it is and how a game ends, at once and without the engine. A missing or broken engine leaves the board playable.
+- **The rules come from [oxox](https://github.com/VladislavKorecky/oxox-lib).** It decides legality, whose turn it is and how a game ends, at once and without the engine. A missing or broken engine leaves the board playable.
 - **The analysis comes from ox-zero,** which the TUI runs only through `ox-zero` commands, reading their JSON answers (see its [CLI](https://github.com/VladislavKorecky/ox-zero/blob/main/docs/design/cli.md)). It never imports ox-zero, so any build that speaks the protocol works, including an older release or a local checkout.
 
 ```

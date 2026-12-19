@@ -1,5 +1,5 @@
 # ox-zero-tui
-A terminal analysis board for OXOX. The [ox-zero](https://github.com/VladislavKorecky/ox-zero) engine analyses whatever position is shown, and the rules come from [oxox](https://github.com/VladislavKorecky/oxox).
+A terminal analysis board for OXOX. The [ox-zero](https://github.com/VladislavKorecky/ox-zero) engine analyses whatever position is shown, and the rules come from [oxox](https://github.com/VladislavKorecky/oxox-lib).
 
 ```
 uv tool install git+https://github.com/VladislavKorecky/ox-zero-tui
