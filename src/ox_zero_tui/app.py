@@ -5,7 +5,7 @@ from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Footer, Header, Static
+from textual.widgets import Footer, Header, Select, Static
 
 from ox_zero_tui import analysis
 from ox_zero_tui.board import Board
@@ -18,14 +18,17 @@ from ox_zero_tui.rules import Status, status
 BOARD_SIZE = 12
 """The size of the CLI's default starting position, the empty board every game starts from."""
 RESULTS = {Result.X_WINS: "X wins", Result.O_WINS: "O wins", Result.DRAW: "Draw"}
+SUPPORTED_MAJOR = "1"
+"""The ox-zero major version whose CLI the TUI speaks. Others get a warning, not a refusal."""
 
 
 class OxZeroApp(App):
     """An open analysis board for OXOX: the engine analyses whatever position is shown.
 
     The app holds the game (its history and the shown position) and takes legality and
-    results from oxox. For every position it shows, it runs the engine's `analyse` until the
-    position changes. Hiding the analysis only hides it; the engine keeps searching.
+    results from oxox. It asks the build for its engines once, offers them in a picker, and
+    for every position it shows runs the picked engine's `analyse` until the position or the
+    engine changes. Hiding the analysis only hides it; the engine keeps searching.
     """
 
     TITLE = "ox-zero-tui"
@@ -37,6 +40,10 @@ class OxZeroApp(App):
     #side {
         width: auto;
         margin-left: 4;
+    }
+    #engine {
+        width: 24;
+        margin-bottom: 1;
     }
     #status {
         width: 24;
@@ -71,6 +78,12 @@ class OxZeroApp(App):
         self.engine = EngineClient(engine_command)
         self.history = History()
         self.status: Status = status((), BOARD_SIZE)
+        self.engines: tuple[str, ...] = ()
+        """The engines the picker offers: the build's, once it has listed them."""
+        self.engine_name: str | None = None
+        """The picked engine, None until the build has listed its engines."""
+        self.engine_problem: str | None = None
+        """Why the build's engines couldn't be listed, shown in place of the analysis."""
         self.report: Report | None = None
         """The latest analysis report on the shown position."""
         self.analysis_failed = False
@@ -84,6 +97,7 @@ class OxZeroApp(App):
             yield EvalBar(BOARD_SIZE)
             yield Board(BOARD_SIZE)
             with Vertical(id="side"):
+                yield Select([], prompt="Engine", id="engine")
                 yield Static(id="status")
                 # Plain text: it can carry engine output, which isn't markup.
                 yield Static(id="analysis", markup=False)
@@ -92,19 +106,40 @@ class OxZeroApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
-        """Show the starting position and name the engine build in the header."""
+        """Show the starting position, then ask the build for its version and engines."""
         self.load(self.history)
         self.sub_title = "…"
-        self.show_version()
+        self.fetch_info()
 
-    @work(group="version")
-    async def show_version(self) -> None:
-        """Show the engine's version as the header's subtitle."""
+    @work(group="info")
+    async def fetch_info(self) -> None:
+        """Name the build in the header and offer its engines, picking the first.
+
+        A build that can't answer leaves the board playable, without analysis.
+        """
         try:
-            version = await self.engine.version()
-        except Exception:  # the version is only a label, so its failure mustn't end the app
-            version = None
-        self.sub_title = version or "version unknown"
+            info = await self.engine.info()
+        except EngineError as error:
+            self.sub_title = "ox-zero unavailable"
+            self.engine_problem = f"Engine error\n{error}"
+            self.query_one("#analysis", Static).update(self.engine_problem)
+            return
+        major = info.version.partition(".")[0]
+        untested = "" if major == SUPPORTED_MAJOR else " (untested major version)"
+        self.sub_title = f"ox-zero {info.version}{untested}"
+        self.engines = info.engines
+        picker = self.query_one("#engine", Select)
+        picker.set_options((name, name) for name in info.engines)
+        picker.value = info.engines[0]  # posts Select.Changed, which starts the analysis
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        """Analyse the shown position with the picked engine, then hand the keys back to
+        the board, so Space plays the best move again."""
+        if event.select.id != "engine" or event.value == Select.NULL:
+            return
+        self.engine_name = str(event.value)
+        self.restart_analysis()
+        self.set_focus(None)
 
     def show(self, history: History) -> None:
         """Make `history` current, unless it is unchanged, as when stepping back from the
@@ -115,43 +150,57 @@ class OxZeroApp(App):
             self.load(history)
             return
         if self.analysis_failed:
-            self.analysis_failed = False
-            self.query_one("#analysis", Static).update("…")
-            self.run_analysis(self.history)
+            self.restart_analysis()
 
     def load(self, history: History) -> None:
         """Make `history` current, redraw it with its status, and start the shown position's
         analysis, which replaces any analysis still running."""
         self.history = history
-        self.analysis_failed = False
         self.status = status(history.shown, BOARD_SIZE)
-        self.report = None
-        self.query_one(EvalBar).show(None)
-        self.query_one("#analysis", Static).update("…")
         self.query_one(Board).show(history.shown)
         self.query_one(MoveList).show(history)
         self.query_one("#status", Static).update(_describe(self.status))
         self.query_one(Board).set_playable(self.status.legal, self.status.to_move)
-        self.run_analysis(history)
+        self.restart_analysis()
+
+    def restart_analysis(self) -> None:
+        """Clear the analysis and start the picked engine on the shown position, replacing
+        any analysis still running. Without a picked engine, show why there is none."""
+        self.analysis_failed = False
+        self.report = None
+        self.query_one(EvalBar).show(None)
+        self.query_one("#analysis", Static).update(self.engine_problem or "…")
+        if self.engine_name is not None:
+            self.run_analysis(self.history, self.engine_name)
 
     # TODO: the search runs as long as the position is shown, and its tree grows by about
     # 7.5 MB a second, so a TUI left open on one position runs out of memory. A simulation
     # cap here, or a bounded tree in the engine, would fix it (#37).
     @work(exclusive=True, group="analysis")
-    async def run_analysis(self, history: History) -> None:
-        """Analyse the shown position until it changes, displaying every report."""
+    async def run_analysis(self, history: History, engine: str) -> None:
+        """Analyse the shown position with `engine` until either changes, displaying every
+        report."""
+
+        def current() -> bool:
+            """Whether the position and engine are still the ones shown, on a screen that
+            is still up: a closing app can end a search after its widgets are gone."""
+            return (
+                history is self.history
+                and engine == self.engine_name
+                and bool(self.query("#analysis"))
+            )
 
         def on_report(report: Report) -> None:
-            """Display a report, unless the position has changed since."""
-            if history is self.history:
+            """Display a report, unless the position or engine has changed since."""
+            if current():
                 self.report = report
                 self.query_one(EvalBar).show(report.eval)
                 self.query_one("#analysis", Static).update(analysis.describe(report))
 
         try:
-            await self.engine.analyse(history.shown, on_report)
+            await self.engine.analyse(history.shown, engine, on_report)
         except EngineError as error:
-            if history is self.history:
+            if current():
                 self.analysis_failed = True
                 # The failed search's last report no longer stands.
                 self.report = None
